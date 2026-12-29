@@ -9,38 +9,42 @@
 // trees — so pinning the four the recipe declares pins the whole source set.
 //
 // Two sources are not reachable that way: pango and freetype2 are pulled in by
-// nested wraps that say `revision = main` / `master`. They are fixed after
-// `pixiewood prepare` has cloned them (see pinCheckouts), by checking out the
-// manifest's commit in the realized tree.
+// nested wraps that say `revision = main` / `master`. Their checkouts are created at the
+// manifest's commit before `pixiewood prepare`, which then uses them (see pinCheckouts).
 //
 // The commits come from a release's own manifest, `share/android-sysroot/<abi>.json`.
 
 import { execFileSync } from 'node:child_process';
-import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-/** Realized checkouts of the sources whose nested wraps track a branch, by directory name. */
-export const FLOATING = ['pango', 'freetype'];
+/** The sources whose nested wraps track a branch: subproject directory -> upstream. */
+export const FLOATING = {
+    pango: 'https://gitlab.gnome.org/GNOME/pango.git',
+    freetype: 'https://gitlab.freedesktop.org/freetype/freetype.git',
+};
 
 /**
- * Check out, in each floating source under `subprojects`, the commit the manifest's
- * `sources` records. Meson clones a wrap once and never revisits its `revision`, so
- * this has to happen on the realized tree, between `pixiewood prepare` and `build`.
+ * Create, under `subprojects`, each floating source at the commit the manifest's `sources`
+ * records. Meson uses a subproject directory that is already there instead of cloning its
+ * wrap, so this has to happen before `pixiewood prepare`: a branch tip cloned and configured
+ * first can ask for a newer version of a pinned dependency and fail the setup.
  * A bare sha is fetchable with depth 1, as it is for pixiewood's own pinning.
  */
-export function pinCheckouts(subprojects, sources, names = FLOATING) {
+export function pinCheckouts(subprojects, sources, upstreams = FLOATING) {
     const done = [];
-    for (const name of names) {
+    for (const [name, url] of Object.entries(upstreams)) {
         const commit = sources[name]?.git;
         if (!commit) throw new Error(`the manifest records no git commit for ${name}`);
         const dir = join(subprojects, name);
-        if (!existsSync(join(dir, '.git'))) throw new Error(`${dir} is not a git checkout`);
+        if (existsSync(dir)) throw new Error(`${dir} already exists`);
+        mkdirSync(dir, { recursive: true });
         const git = (...args) => execFileSync('git', ['-C', dir, ...args], { stdio: ['ignore', 'pipe', 'inherit'] });
+        git('init', '-q');
+        git('remote', 'add', 'origin', url);
         git('fetch', '-q', '--depth', '1', 'origin', commit);
         git('checkout', '-q', '--detach', commit);
-        const head = git('rev-parse', 'HEAD').toString().trim();
-        if (head !== commit) throw new Error(`${name} is at ${head}, not ${commit}`);
         done.push(`${name}@${commit.slice(0, 10)}`);
     }
     return done;
@@ -54,8 +58,8 @@ for gets revision="<commit>".
 
        pin-sources.mjs --checkouts <subprojects dir> --manifest <abi.json>
 
-Checks out the manifest's commit in the realized checkouts of the sources no
-revision attribute reaches (${FLOATING.join(', ')}). Fails if one is missing.`);
+Creates the checkouts of the sources no revision attribute reaches
+(${Object.keys(FLOATING).join(', ')}) at the manifest's commit. Run it before \`pixiewood prepare\`.`);
     process.exit(code);
 }
 
