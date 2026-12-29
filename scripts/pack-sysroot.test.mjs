@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { absolutePaths, gioModules, rewritePc } from './pack-sysroot.mjs';
+import { absolutePaths, gioModules, isPageAligned, loadAlignments, rewritePc } from './pack-sysroot.mjs';
 
 const NDK_LIBZ =
     '/opt/ndk/toolchains/llvm/prebuilt/linux-x86_64/sysroot/usr/lib/aarch64-linux-android/21/libz.so';
@@ -55,6 +55,27 @@ test('gioModules lists the loadable modules, sorted, and nothing else', () => {
     } finally {
         rmSync(lib, { recursive: true, force: true });
     }
+});
+
+test('LOAD alignments are read from llvm-readelf -lW, other segments are not', () => {
+    const output = (align) => `Program Headers:
+  Type           Offset   VirtAddr           PhysAddr           FileSiz  MemSiz   Flg Align
+  PHDR           0x000040 0x0000000000000040 0x0000000000000040 0x000230 0x000230 R   0x8
+  LOAD           0x000000 0x0000000000000000 0x0000000000000000 0x0063bc 0x0063bc R   ${align}
+  LOAD           0x0063c0 0x00000000000073c0 0x00000000000073c0 0x007d10 0x007d10 R E ${align}
+  GNU_RELRO      0x00e0d0 0x00000000000100d0 0x00000000000100d0 0x000718 0x000f30 R   0x1
+
+ Section to Segment mapping:
+   01     .dynsym .text`;
+    assert.deepEqual(loadAlignments(output('0x4000')), [0x4000, 0x4000]);
+    assert.ok(isPageAligned(loadAlignments(output('0x4000'))));
+    assert.ok(isPageAligned(loadAlignments(output('0x10000'))));
+    assert.ok(!isPageAligned(loadAlignments(output('0x1000'))));
+});
+
+test('one 4 KB segment, or none read at all, is not aligned', () => {
+    assert.ok(!isPageAligned([0x4000, 0x1000]));
+    assert.ok(!isPageAligned([]));
 });
 
 test('host-typelibs compiles included namespaces the build lacks', { skip: !existsSync('/usr/share/gir-1.0/cairo-1.0.gir') }, () => {

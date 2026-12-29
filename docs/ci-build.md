@@ -113,12 +113,11 @@ dependencies (glib, fontconfig, gtk, libadwaita); their transitive wraps are
 float are **pango** (`revision = main` in `gtk/subprojects/pango.wrap`) and **freetype2**
 (`revision = master` in `fontconfig/subprojects/freetype2.wrap`; its checkout and manifest
 entry are named `freetype`) — neither is reachable through pixiewood's `revision`
-attribute. Meson clones a wrap once, during `pixiewood prepare`'s `meson setup`, and never
-looks at its `revision` again, so editing the wrap afterwards does nothing. `pin-sources.mjs
---checkouts subprojects` therefore runs between `prepare` and `build` and, in each of the
-two realized checkouts, fetches the manifest's commit (`git fetch --depth 1 origin <sha>`)
-and checks it out. It fails if the manifest records no commit or the checkout is missing.
-Meson regenerates on the changed sources, as it does for the libjpeg-turbo date.
+attribute. Meson uses a subproject directory that already exists instead of cloning its wrap,
+so `pin-sources.mjs --checkouts subprojects` creates both at the manifest's commit (`git fetch
+--depth 1 origin <sha>`) before `pixiewood prepare`. It has to be before: the branch tips would
+otherwise be configured first, and pango's `main` can want a newer fontconfig than the pinned
+one. It fails if the manifest records no commit.
 
 ## A cold build is not an incremental one
 

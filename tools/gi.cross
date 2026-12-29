@@ -3,3 +3,10 @@ pkg-config = '@DIRNAME@/pkg-config'
 g-ir-scanner = '@DIRNAME@/g-ir-scanner'
 g-ir-compiler = '/usr/bin/g-ir-compiler'
 exe_wrapper = '@DIRNAME@/qemu-run'
+
+# 16 KB pages: Google Play requires them of apps targeting API 35+, and NDK 27's lld still
+# links for 4 KB. meson keeps the LAST cross file's value of a key, so pixiewood's own
+# --build-id is repeated here. OpenSSL gets these through external_project's LDFLAGS.
+[built-in options]
+c_link_args = ['-Wl,--build-id=sha1', '-Wl,-z,max-page-size=16384', '-Wl,-z,common-page-size=16384']
+cpp_link_args = c_link_args
