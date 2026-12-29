@@ -53,6 +53,9 @@ const ABIS = {
  */
 const LIB_DROP = new Set(['cmake', 'engines-3', 'ossl-modules']);
 
+/** The largest page size Android devices use; every LOAD segment has to be aligned to it. */
+const PAGE_SIZE = 16384;
+
 /** Licence files copied from every subproject's top level into share/licenses/<project>/. */
 const LICENCE_FILE = /^(COPYING|LICEN[CS]E|Copyright|COPYRIGHT)([._-].*)?$/i;
 
@@ -70,7 +73,7 @@ Pack the pixiewood build in <source>/.pixiewood into android-sysroot-<tag>-<abi>
   --tag <tag>      release tag, part of every asset name
   --out <dir>      where the tarballs and SHA256SUMS go
   --abi <abi>      repeatable; default: ${Object.keys(ABIS).join(', ')}
-  --ndk <dir>      Android NDK root, for llvm-strip                        [ANDROID_NDK_HOME]
+  --ndk <dir>      Android NDK root, for llvm-strip and llvm-readelf  [ANDROID_NDK_HOME]
 `);
     process.exit(code);
 }
@@ -202,6 +205,19 @@ export function gioModules(libDir) {
         .sort();
 }
 
+/** The alignment of each LOAD segment in `llvm-readelf -lW` output. */
+export function loadAlignments(readelfOutput) {
+    return readelfOutput
+        .split('\n')
+        .filter((line) => /^\s*LOAD\s/.test(line))
+        .map((line) => Number(line.trim().split(/\s+/).at(-1)));
+}
+
+/** Whether a library loads on a 16 KB page device. No LOAD line at all is a misread, so it is not. */
+export function isPageAligned(alignments) {
+    return alignments.length > 0 && alignments.every((align) => align >= PAGE_SIZE && align % PAGE_SIZE === 0);
+}
+
 function ndkRevision(ndk) {
     const props = readFileSync(join(ndk, 'source.properties'), 'utf8');
     return /Pkg\.Revision\s*=\s*(\S+)/.exec(props)?.[1] ?? 'unknown';
@@ -250,12 +266,22 @@ function packAbi({ abi, source, ndk, tag, out, scratch }) {
     const modules = gioModules(join(stage, 'lib', abi));
     if (modules.length === 0) fail(`no GIO module under lib/${abi}/gio/modules — no TLS backend`);
 
-    const strip = join(ndk, 'toolchains', 'llvm', 'prebuilt', 'linux-x86_64', 'bin', 'llvm-strip');
-    run(strip, [
-        '--strip-debug',
+    const binaries = [
         ...libs.map((lib) => join(stage, 'lib', abi, lib)),
         ...modules.map((module) => join(stage, 'lib', abi, 'gio', 'modules', module)),
-    ]);
+    ];
+    const ndkBin = join(ndk, 'toolchains', 'llvm', 'prebuilt', 'linux-x86_64', 'bin');
+    run(join(ndkBin, 'llvm-strip'), ['--strip-debug', ...binaries]);
+
+    const misaligned = binaries.flatMap((binary) => {
+        const alignments = loadAlignments(run(join(ndkBin, 'llvm-readelf'), ['-lW', binary]));
+        if (isPageAligned(alignments)) return [];
+        return [`${basename(binary)}: ${alignments.map((align) => `0x${align.toString(16)}`).join(' ') || 'no LOAD segment'}`];
+    });
+    if (misaligned.length > 0) {
+        fail(`LOAD segments not aligned to 16 KB (tools/gi.cross sets the flags):\n  ${misaligned.join('\n  ')}`);
+    }
+    process.stdout.write(`${abi}: ${binaries.length} libraries, every LOAD segment aligned to 16 KB\n`);
 
     const typelibDir = join(stage, 'lib', abi, 'girepository-1.0');
     const hostTypelibs = compileHostTypelibs(buildDir, typelibDir, join(scratch, `host-gir-${abi}`));

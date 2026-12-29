@@ -46,6 +46,10 @@ share/android-sysroot/<abi>.json
                                subproject
 ```
 
+Every library is linked for 16 KB pages (`-z max-page-size` and `-z common-page-size`, set in
+`tools/gi.cross`), which Google Play requires of apps targeting API 35 or higher. The pack
+reads the LOAD alignment of each library and fails on a smaller one.
+
 ## TLS: OpenSSL and glib-networking
 
 GIO has no TLS implementation of its own; glib-networking's OpenSSL backend
